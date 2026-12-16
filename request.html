@@ -39,7 +39,7 @@ window.addEventListener("error", function (e) {
 </script>
 
 <header class="topbar">
-  <div class="brand"><img src="assets/logo.jpg" height:28px width:auto><span class="dot"></span>Studio Βιντεοσκόπησης</div>
+  <div class="brand"><img src="assets/logo.jpg" alt="ΕΜΠ" style="height:26px;width:auto;margin-right:8px;border-radius:4px"><span class="dot"></span>Studio Βιντεοσκόπησης</div>
   <div class="session-title" id="topSessionTitle"></div>
   <div class="spacer"></div>
   <nav>
@@ -60,6 +60,16 @@ window.addEventListener("error", function (e) {
       <input type="text" id="reqName" required autocomplete="name">
       <label for="reqEmail">Ιδρυματικό email (ntua.gr)</label>
       <input type="email" id="reqEmail" required autocomplete="email" placeholder="onoma@mail.ntua.gr">
+      <div class="row2">
+        <div>
+          <label for="reqOfficePhone">Τηλέφωνο γραφείου</label>
+          <input type="tel" id="reqOfficePhone" autocomplete="tel" placeholder="π.χ. 210 772 0000">
+        </div>
+        <div>
+          <label for="reqMobile">Κινητό τηλέφωνο</label>
+          <input type="tel" id="reqMobile" autocomplete="tel" placeholder="π.χ. 69 0000 0000">
+        </div>
+      </div>
       <label for="reqDept">Σχολή/Τομέας/Εργαστήριο</label>
       <input type="text" id="reqDept">
       <label for="reqNotes">Περιγραφή αιτήματος</label>
@@ -111,6 +121,8 @@ $("formRequest").addEventListener("submit", async e => {
     await db.ref(`sessions/${S.sessionId}/requests`).push({
       name: $("reqName").value.trim(),
       email,
+      officePhone: $("reqOfficePhone").value.trim(),
+      mobile: $("reqMobile").value.trim(),
       dept: $("reqDept").value.trim(),
       notes: $("reqNotes").value.trim(),
       status: "pending",

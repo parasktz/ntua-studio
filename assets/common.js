@@ -69,6 +69,7 @@ const S = {
   requests: {},         // { rid: { name, email, dept, notes, status, ... } }
   bookings: {},         // { "2026-10-01": { "9": { email, name, desc } } }
   weekIndex: 0,
+  weekAnchored: false,  // το ημερολόγιο «κουμπώνει» μία φορά στην τρέχουσα εβδομάδα
   _ls: []
 };
 let _onData = () => {};
@@ -173,6 +174,16 @@ function buildCalendar(containerId, who, myEmail, onCellClick) {
   const dates = sessionDates(), hours = sessionHours();
   if (!dates.length || !hours.length) { box.innerHTML = '<p class="empty">Μη έγκυρο χρονικό παράθυρο.</p>'; return; }
 
+  /* «Κούμπωμα» στην τρέχουσα ημερομηνία: την πρώτη φορά που σχεδιάζεται
+     το ημερολόγιο, ανοίγει στην εβδομάδα που περιέχει το ΣΗΜΕΡΑ (όχι στην
+     αρχή του session). Μετά, τα βελάκια πλοήγησης λειτουργούν κανονικά. */
+  if (!S.weekAnchored) {
+    let idx = dates.indexOf(todayStr());
+    if (idx < 0) idx = daysDiff(dates[0]) > 0 ? 0 : dates.length - 1;  // session ολόκληρο στο μέλλον → 1η εβδ.· αλλιώς → τελευταία
+    S.weekIndex = Math.floor(idx / 7);
+    S.weekAnchored = true;
+  }
+
   const weeks = Math.ceil(dates.length / 7);
   S.weekIndex = Math.min(Math.max(S.weekIndex, 0), weeks - 1);
   const wi = S.weekIndex;
@@ -184,6 +195,7 @@ function buildCalendar(containerId, who, myEmail, onCellClick) {
         <span class="hint" style="font-weight:400"> · εβδομάδα ${wi+1}/${weeks}</span></div>
       <div class="cal-nav">
         <button class="btn secondary small" data-nav="-1" ${wi===0?"disabled":""}>← Προηγούμενη</button>
+        <button class="btn secondary small" data-nav="today">Σήμερα</button>
         <button class="btn secondary small" data-nav="1" ${wi===weeks-1?"disabled":""}>Επόμενη →</button>
       </div>
     </div>
@@ -224,7 +236,14 @@ function buildCalendar(containerId, who, myEmail, onCellClick) {
   box.innerHTML = html;
 
   box.querySelectorAll("[data-nav]").forEach(btn => btn.onclick = () => {
-    S.weekIndex += +btn.dataset.nav; buildCalendar(containerId, who, myEmail, onCellClick);
+    if (btn.dataset.nav === "today") {
+      let idx = dates.indexOf(todayStr());
+      if (idx < 0) idx = daysDiff(dates[0]) > 0 ? 0 : dates.length - 1;
+      S.weekIndex = Math.floor(idx / 7);
+    } else {
+      S.weekIndex += +btn.dataset.nav;
+    }
+    buildCalendar(containerId, who, myEmail, onCellClick);
   });
   box.querySelectorAll("td.slot").forEach(td =>
     td.addEventListener("click", () => onCellClick(td.dataset.date, +td.dataset.hour)));

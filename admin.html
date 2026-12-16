@@ -39,7 +39,7 @@ window.addEventListener("error", function (e) {
 </script>
 
 <header class="topbar">
-  <div class="brand"><img src="assets/logo.jpg" height:28px width:auto><span class="dot"></span>Studio Βιντεοσκόπησης</div>
+  <div class="brand"><img src="assets/logo.jpg" alt="ΕΜΠ" style="height:26px;width:auto;margin-right:8px;border-radius:4px"><span class="dot"></span>Studio Βιντεοσκόπησης</div>
   <div class="session-title" id="topSessionTitle"></div>
   <div class="spacer"></div>
   <span class="who" id="topWho"></span>
@@ -114,11 +114,12 @@ window.addEventListener("error", function (e) {
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
         <h2 style="margin-bottom:0">Εγκεκριμένοι χρήστες &amp; κρατήσεις τους</h2>
         <div class="btn-row" style="margin-top:0">
-          <button class="btn secondary small" type="button" id="btnExportCSV">Λήψη κρατήσεων (CSV)</button>
-          <button class="btn secondary small" type="button" id="btnExportICS">Λήψη ημερολογίου (.ics)</button>
+          <button class="btn small" type="button" id="btnExportXLS">Λήψη κρατήσεων (Excel)</button>
+          <button class="btn secondary small" type="button" id="btnExportCSV">CSV</button>
+          <button class="btn secondary small" type="button" id="btnExportICS">Ημερολόγιο (.ics)</button>
         </div>
       </div>
-      <p class="hint" style="margin-top:6px">Το CSV περιέχει όλες τις τρέχουσες κρατήσεις (χρήστης, email, ημερομηνία, ώρα, περιγραφή) και ανοίγει σε Excel. Το .ics περιέχει όλες τις κρατήσεις ως εγγραφές ημερολογίου.</p>
+      <p class="hint" style="margin-top:6px">Η λήψη περιέχει <strong>όλες</strong> τις τρέχουσες κρατήσεις με τα στοιχεία κάθε χρήστη (ονοματεπώνυμο, email, τηλέφωνα, σχολή), ημερομηνία, ώρα και περιγραφή. Το Excel (.xls) ανοίγει ως κανονικό φύλλο· το CSV για απλή εισαγωγή αλλού· το .ics ως εγγραφές ημερολογίου.</p>
       <div id="usersList" style="margin-top:14px"></div>
     </div>
   </section>
@@ -292,6 +293,14 @@ function adminBookingModal(date, hour, b) {
   });
 }
 
+/* Γραμμή στοιχείων επικοινωνίας (τηλέφωνα) για λίστες */
+function contactMeta(r) {
+  const parts = [];
+  if (r.officePhone) parts.push("Γραφείο: " + esc(r.officePhone));
+  if (r.mobile) parts.push("Κινητό: " + esc(r.mobile));
+  return parts.length ? `<div class="meta" style="margin-top:2px">${parts.join(" · ")}</div>` : "";
+}
+
 /* ---------- Αιτήματα: έγκριση + ειδοποίηση χρήστη ---------- */
 function renderRequestsList() {
   const box = $("requestsList");
@@ -309,6 +318,7 @@ function renderRequestsList() {
       <div>
         <strong>${esc(r.name)}</strong> ${badge(r.status)}<br>
         <span class="meta">${esc(r.email)}${r.dept ? " · " + esc(r.dept) : ""} · ${new Date(r.createdAt).toLocaleDateString("el-GR")}</span>
+        ${contactMeta(r)}
         ${r.notes ? `<div class="meta" style="margin-top:4px">«${esc(r.notes)}»</div>` : ""}
       </div>
       <div class="btn-row" style="margin-top:0">
@@ -371,6 +381,7 @@ function renderUsersList() {
         <div style="flex:1">
           <strong>${esc(u.name)}</strong> <span class="badge approved">Εγκρίθηκε</span><br>
           <span class="meta">${esc(u.email)}${u.dept ? " · " + esc(u.dept) : ""}</span>
+          ${contactMeta(u)}
           ${u.notes ? `<div class="meta" style="margin-top:4px">Αίτημα: «${esc(u.notes)}»</div>` : ""}
           ${slots.length ? `<ul class="slots-list">${slots.map(s =>
             `<li><span class="mono">${fmtDate(s.date)} ${fmtHour(s.hour)}</span>${s.desc ? " — " + esc(s.desc) : ""}</li>`).join("")}</ul>`
@@ -393,8 +404,8 @@ function allBookings() {
   return out;
 }
 
-function downloadBlob(filename, text, mime) {
-  const blob = new Blob(["\uFEFF" + text], { type: mime + ";charset=utf-8" });
+function downloadBlob(filename, text, mime, bom = true) {
+  const blob = new Blob([(bom ? "\uFEFF" : "") + text], { type: mime + ";charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = filename;
@@ -421,6 +432,58 @@ function exportCSV() {
   const stamp = todayStr().replace(/-/g, "");
   downloadBlob(`kratiseis-studio-${stamp}.csv`, lines.join("\r\n"), "text/csv");
   toast(`Λήφθηκαν ${rows.length} κρατήσεις (CSV).`);
+}
+
+/* ---------- Εξαγωγή σε Excel (.xls) ----------
+   Μορφή SpreadsheetML 2003 (XML): ανοίγει ως κανονικό φύλλο Excel με
+   στήλες, χωρίς εξωτερική βιβλιοθήκη. Περιλαμβάνει και στοιχεία
+   επικοινωνίας του χρήστη (email, τηλέφωνα, σχολή). */
+const xmlEsc = v => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const xlsCell = v => `<Cell><Data ss:Type="String">${xmlEsc(v)}</Data></Cell>`;
+
+function exportXLS() {
+  const rows = allBookings();
+  if (!rows.length) { toast("Δεν υπάρχουν κρατήσεις για εξαγωγή.", true); return; }
+  /* χάρτης email → στοιχεία εγκεκριμένου χρήστη (για τηλέφωνα/σχολή) */
+  const uMap = {};
+  approvedUsers().forEach(u => { uMap[normEmail(u.email)] = u; });
+
+  const headers = ["Ονοματεπώνυμο", "Email", "Τηλ. γραφείου", "Κινητό", "Σχολή/Τομέας",
+                   "Ημερομηνία", "Ημέρα", "Από", "Έως", "Περιγραφή εργασίας", "Session"];
+  const headerRow = "<Row>" + headers.map(h =>
+    `<Cell ss:StyleID="hdr"><Data ss:Type="String">${xmlEsc(h)}</Data></Cell>`).join("") + "</Row>";
+
+  const bodyRows = rows.map(r => {
+    const u = uMap[normEmail(r.email)] || {};
+    return "<Row>" + [
+      r.name, r.email, u.officePhone || "", u.mobile || "", u.dept || "",
+      fmtDate(r.date), dayName(r.date), `${pad(r.hour)}:00`, `${pad(r.hour + 1)}:00`,
+      r.desc, S.session ? S.session.title : ""
+    ].map(xlsCell).join("") + "</Row>";
+  }).join("");
+
+  const xml =
+`<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Styles>
+  <Style ss:ID="hdr">
+   <Font ss:Bold="1"/>
+   <Interior ss:Color="#E7EBEF" ss:Pattern="Solid"/>
+  </Style>
+ </Styles>
+ <Worksheet ss:Name="Κρατήσεις">
+  <Table>
+   ${headerRow}
+   ${bodyRows}
+  </Table>
+ </Worksheet>
+</Workbook>`;
+
+  const stamp = todayStr().replace(/-/g, "");
+  downloadBlob(`kratiseis-studio-${stamp}.xls`, xml, "application/vnd.ms-excel", false);
+  toast(`Λήφθηκαν ${rows.length} κρατήσεις (Excel).`);
 }
 
 /* Ενοποίηση διαδοχικών ωρών ανά χρήστη+ημέρα σε ένα event */
@@ -478,7 +541,8 @@ function exportICS() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  const c = $("btnExportCSV"), i = $("btnExportICS");
+  const x = $("btnExportXLS"), c = $("btnExportCSV"), i = $("btnExportICS");
+  if (x) x.addEventListener("click", exportXLS);
   if (c) c.addEventListener("click", exportCSV);
   if (i) i.addEventListener("click", exportICS);
 });

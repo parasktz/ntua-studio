@@ -39,7 +39,7 @@ window.addEventListener("error", function (e) {
 </script>
 
 <header class="topbar">
-  <div class="brand"><img src="assets/logo.jpg" height:28px width:auto><span class="dot"></span>Studio Βιντεοσκόπησης</div>
+  <div class="brand"><img src="assets/logo.jpg" alt="ΕΜΠ" style="height:26px;width:auto;margin-right:8px;border-radius:4px"><span class="dot"></span>Studio Βιντεοσκόπησης</div>
   <div class="session-title" id="topSessionTitle"></div>
   <div class="spacer"></div>
   <nav>
@@ -83,7 +83,7 @@ window.addEventListener("error", function (e) {
 <script>
 watchData(() => {
   $("homeSession").textContent = S.session
-    ? `Ενεργή περίοδος: «${S.session.title}» · ${fmtDate(S.session.dateFrom)} – ${fmtDate(S.session.dateTo)}, ώρες ${pad(S.session.hourStart)}:00–${pad(S.session.hourEnd)}:00.`
+    ? `Ενεργή περίοδος: «${S.session.title}» · έως ${fmtDate(S.session.dateTo)} · ώρες ${pad(S.session.hourStart)}:00–${pad(S.session.hourEnd)}:00.`
     : "Δεν υπάρχει ενεργή περίοδος βιντεοσκοπήσεων αυτή τη στιγμή.";
 });
 </script>
