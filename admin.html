@@ -387,8 +387,69 @@ function renderUsersList() {
             `<li><span class="mono">${fmtDate(s.date)} ${fmtHour(s.hour)}</span>${s.desc ? " — " + esc(s.desc) : ""}</li>`).join("")}</ul>`
             : '<div class="meta" style="margin-top:6px">Χωρίς κρατήσεις ακόμη.</div>'}
         </div>
+        <div class="btn-row" style="margin-top:0">
+          <button class="btn secondary small" data-edit="${u.id}">Επεξεργασία στοιχείων</button>
+        </div>
       </div>`;
   }).join("");
+
+  box.querySelectorAll("[data-edit]").forEach(btn => btn.onclick = () => editUser(btn.dataset.edit));
+}
+
+/* Επεξεργασία στοιχείων εγκεκριμένου χρήστη από τον διαχειριστή */
+function editUser(id) {
+  const u = S.requests[id];
+  if (!u) return;
+  openModal({
+    title: "Επεξεργασία στοιχείων χρήστη",
+    meta: u.email,
+    bodyHTML: `
+      <label for="euName">Ονοματεπώνυμο</label>
+      <input type="text" id="euName" value="${esc(u.name || "")}">
+      <div class="row2">
+        <div>
+          <label for="euOffice">Τηλέφωνο γραφείου</label>
+          <input type="tel" id="euOffice" value="${esc(u.officePhone || "")}">
+        </div>
+        <div>
+          <label for="euMobile">Κινητό τηλέφωνο</label>
+          <input type="tel" id="euMobile" value="${esc(u.mobile || "")}">
+        </div>
+      </div>
+      <label for="euDept">Σχολή/Τομέας/Εργαστήριο</label>
+      <input type="text" id="euDept" value="${esc(u.dept || "")}">
+      <label for="euNotes">Σημείωση αιτήματος</label>
+      <textarea id="euNotes">${esc(u.notes || "")}</textarea>
+      <p class="hint" style="margin-top:10px">Το email (${esc(u.email)}) είναι συνδεδεμένο με τον λογαριασμό και τις κρατήσεις του χρήστη και δεν αλλάζει από εδώ.</p>`,
+    buttons: [
+      { label: "Άκυρο" },
+      { label: "Αποθήκευση", kind: "", onClick: async () => {
+          const name = $("euName").value.trim();
+          if (!name) { toast("Το ονοματεπώνυμο δεν μπορεί να είναι κενό.", true); return false; }
+          const upd = {
+            name,
+            officePhone: $("euOffice").value.trim(),
+            mobile: $("euMobile").value.trim(),
+            dept: $("euDept").value.trim(),
+            notes: $("euNotes").value.trim()
+          };
+          try {
+            await db.ref(`sessions/${S.sessionId}/requests/${id}`).update(upd);
+            /* Αν άλλαξε το ονοματεπώνυμο, ενημέρωσε και τις κρατήσεις του
+               (το όνομα είναι αποθηκευμένο και σε κάθε κράτηση) ώστε να
+               μένουν συνεπή λίστες, ημερολόγιο και εξαγωγές. */
+            if (name !== (u.name || "")) {
+              const updates = {};
+              for (const [date, hrs] of Object.entries(S.bookings || {}))
+                for (const [h, b] of Object.entries(hrs || {}))
+                  if (normEmail(b.email) === normEmail(u.email)) updates[`${date}/${h}/name`] = name;
+              if (Object.keys(updates).length) await db.ref(`sessions/${S.sessionId}/bookings`).update(updates);
+            }
+            toast("Τα στοιχεία του χρήστη ενημερώθηκαν.");
+          } catch (e) { toast("Σφάλμα αποθήκευσης στοιχείων.", true); return false; }
+        } }
+    ]
+  });
 }
 
 /* =====================================================================
