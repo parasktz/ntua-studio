@@ -83,12 +83,20 @@ window.addEventListener("error", function (e) {
 <main class="wrap hidden" id="schedMain">
   <h1 id="schedTitle"></h1>
   <p class="sub" id="schedSub"></p>
+
+  <nav class="tabs">
+    <button class="tab active" data-stab="schedule">Χρονοπρογραμματισμός</button>
+    <button class="tab" data-stab="profile">Τα στοιχεία μου</button>
+    <button class="tab" data-stab="history">Οι κρατήσεις μου</button>
+  </nav>
+
+  <section id="stab-schedule">
   <div class="card">
     <div id="userCal"></div>
     <p class="hint" style="margin-top:12px">Κλικ σε κενό slot για κράτηση (έως 4 ώρες/ημέρα) · κλικ σε δική σας κράτηση για αλλαγή περιγραφής ή ακύρωση. Αλλαγές επιτρέπονται έως 1 ημέρα πριν από την ημερομηνία βιντεοσκόπησης.</p>
   </div>
   <div class="card">
-    <h2>Οι κρατήσεις μου</h2>
+    <h2>Κρατήσεις τρέχοντος session</h2>
     <div id="mySlots"></div>
     <div id="calExport" class="hidden" style="margin-top:16px;border-top:1px solid var(--line);padding-top:16px">
       <label style="margin-top:0">Προσθήκη όλων στο ημερολόγιό μου</label>
@@ -111,6 +119,33 @@ window.addEventListener("error", function (e) {
       </details>
     </div>
   </div>
+  </section>
+
+  <section id="stab-profile" class="hidden">
+    <div class="card">
+      <h2>Τα στοιχεία μου</h2>
+      <p class="hint" style="margin-top:0">Ενημερώστε ή συμπληρώστε τα στοιχεία επικοινωνίας σας. Τα βλέπει ο διαχειριστής του studio.</p>
+      <div id="profMsg" class="msg-ok hidden"></div>
+      <label for="pfName">Ονοματεπώνυμο</label>
+      <input type="text" id="pfName">
+      <label for="pfOffice">Τηλέφωνο γραφείου <span class="meta">(προαιρετικό)</span></label>
+      <input type="tel" id="pfOffice" autocomplete="tel">
+      <label for="pfDept">Σχολή/Τομέας/Εργαστήριο</label>
+      <input type="text" id="pfDept">
+      <p class="hint">Το email σας (<span id="pfEmail" class="mono"></span>) είναι συνδεδεμένο με τον λογαριασμό σας και δεν αλλάζει από εδώ.</p>
+      <div class="btn-row">
+        <button class="btn" type="button" id="btnSaveProfile">Αποθήκευση στοιχείων</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="stab-history" class="hidden">
+    <div class="card">
+      <h2>Οι κρατήσεις μου</h2>
+      <p class="hint" style="margin-top:0">Όλες οι κρατήσεις σας, ανά περίοδο βιντεοσκοπήσεων (το τρέχον session πρώτο).</p>
+      <div id="historyList"><p class="empty">Φόρτωση…</p></div>
+    </div>
+  </section>
 </main>
 
 <div class="overlay" id="overlay">
@@ -151,7 +186,9 @@ function myRequests() {
   return Object.values(S.requests).filter(x => normEmail(x.email) === normEmail(me.email));
 }
 function myRequest() {
-  return myRequests().find(x => x.status === "approved") || null;
+  const e = Object.entries(S.requests).find(([, x]) =>
+    normEmail(x.email) === normEmail(me.email) && x.status === "approved");
+  return e ? { id: e[0], ...e[1] } : null;
 }
 
 function render() {
@@ -187,6 +224,20 @@ function render() {
     (S.session ? ` · Περίοδος ${fmtDate(S.session.dateFrom)} – ${fmtDate(S.session.dateTo)}, ${pad(S.session.hourStart)}:00–${pad(S.session.hourEnd)}:00` : "");
   buildCalendar("userCal", "user", me.email, userCellClick);
   renderMySlots();
+  fillProfile(r);
+}
+
+/* ---------- Τα στοιχεία μου (ο χρήστης επεξεργάζεται τα δικά του) ---------- */
+function isEditingProfile() {
+  return document.activeElement &&
+    ["pfName","pfOffice","pfDept"].includes(document.activeElement.id);
+}
+function fillProfile(r) {
+  if (isEditingProfile()) return;
+  $("pfName").value = r.name || "";
+  $("pfOffice").value = r.officePhone || "";
+  $("pfDept").value = r.dept || "";
+  $("pfEmail").textContent = normEmail(me.email);
 }
 
 /* ---------- Είσοδος / επαναφορά κωδικού ---------- */
@@ -398,6 +449,97 @@ function openEventUrls(urlFn, label) {
   hint.textContent = opened > 1
     ? `Άνοιξαν ${opened} καρτέλες — αν ο browser μπλόκαρε κάποια, επιτρέψτε τα pop-ups ή χρησιμοποιήστε το .ics.`
     : "Άνοιξε η σελίδα δημιουργίας εγγραφής.";
+}
+
+/* ---------- Εναλλαγή καρτελών χρήστη ---------- */
+document.querySelectorAll("[data-stab]").forEach(t => t.addEventListener("click", () => {
+  document.querySelectorAll("[data-stab]").forEach(x => x.classList.toggle("active", x === t));
+  ["schedule","profile","history"].forEach(n =>
+    $("stab-" + n).classList.toggle("hidden", n !== t.dataset.stab));
+  if (t.dataset.stab === "history") loadHistory();
+}));
+
+/* ---------- Αποθήκευση στοιχείων χρήστη ---------- */
+$("btnSaveProfile").addEventListener("click", async () => {
+  const r = myRequest();
+  if (!r) { toast("Δεν βρέθηκε ο λογαριασμός σας.", true); return; }
+  const name = $("pfName").value.trim();
+  if (!name) { toast("Το ονοματεπώνυμο δεν μπορεί να είναι κενό.", true); return; }
+  const upd = {
+    name,
+    officePhone: $("pfOffice").value.trim(),
+    dept: $("pfDept").value.trim()
+  };
+  const msg = $("profMsg");
+  try {
+    await db.ref(`sessions/${S.sessionId}/requests/${r.id}`).update(upd);
+    /* Αν άλλαξε το όνομα, ενημέρωσε και τις δικές σας κρατήσεις */
+    if (name !== (r.name || "")) {
+      const updates = {};
+      for (const [date, hrs] of Object.entries(S.bookings || {}))
+        for (const [h, b] of Object.entries(hrs || {}))
+          if (normEmail(b.email) === normEmail(me.email)) updates[`${date}/${h}/name`] = name;
+      if (Object.keys(updates).length) await db.ref(`sessions/${S.sessionId}/bookings`).update(updates);
+    }
+    msg.className = "msg-ok";
+    msg.textContent = "Τα στοιχεία σας αποθηκεύτηκαν.";
+    toast("Τα στοιχεία σας αποθηκεύτηκαν.");
+  } catch (e) {
+    msg.className = "msg-err";
+    msg.textContent = "Σφάλμα αποθήκευσης. Αν επιμένει, ελέγξτε ότι έχουν ενημερωθεί οι κανόνες του Firebase (βλ. οδηγίες).";
+    toast("Σφάλμα αποθήκευσης στοιχείων.", true);
+  }
+});
+
+/* ---------- Οι κρατήσεις μου (αναλυτικά, ανά session) ---------- */
+let _historyLoading = false;
+async function loadHistory() {
+  if (!me || _historyLoading) return;
+  _historyLoading = true;
+  const box = $("historyList");
+  box.innerHTML = '<p class="empty">Φόρτωση…</p>';
+  try {
+    const idxSnap = await db.ref("sessionsIndex").get();
+    const index = idxSnap.val() || {};
+    const myKey = normEmail(me.email);
+    const rows = [];
+    for (const [sid, meta] of Object.entries(index)) {
+      const bSnap = await db.ref(`sessions/${sid}/bookings`).get();
+      const bookings = bSnap.val() || {};
+      const slots = [];
+      for (const [date, hrs] of Object.entries(bookings))
+        for (const [h, b] of Object.entries(hrs || {}))
+          if (normEmail(b.email) === myKey) slots.push({ date, hour: +h, desc: b.desc || "" });
+      if (slots.length) {
+        slots.sort((a, b) => a.date === b.date ? a.hour - b.hour : a.date.localeCompare(b.date));
+        rows.push({ sid, meta: meta || {}, slots, active: sid === S.sessionId });
+      }
+    }
+    /* τρέχον πρώτα, μετά κατά ημερομηνία φθίνουσα */
+    rows.sort((a, b) => {
+      if (a.active) return -1;
+      if (b.active) return 1;
+      return String(b.meta.dateFrom || "").localeCompare(String(a.meta.dateFrom || ""));
+    });
+    if (!rows.length) { box.innerHTML = '<p class="empty">Δεν έχετε κρατήσεις σε κάποια περίοδο ακόμη.</p>'; return; }
+    const today = todayStr();
+    box.innerHTML = rows.map(r => {
+      const badge = r.active ? '<span class="badge approved">Τρέχον</span>'
+                  : (r.meta.dateTo && r.meta.dateTo < today ? '<span class="badge">Παλιό</span>' : "");
+      return `
+        <div class="list-item" style="display:block">
+          <strong>${esc(r.meta.title || "(χωρίς τίτλο)")}</strong> ${badge}<br>
+          <span class="meta">${r.meta.dateFrom ? fmtDate(r.meta.dateFrom) : "—"} – ${r.meta.dateTo ? fmtDate(r.meta.dateTo) : "—"} · ${r.slots.length} ${r.slots.length === 1 ? "κράτηση" : "κρατήσεις"}</span>
+          <ul class="slots-list" style="margin-top:8px">
+            ${r.slots.map(s => `<li><span class="mono">${dayName(s.date)} ${fmtDate(s.date)} ${fmtHour(s.hour)}</span>${s.desc ? " — " + esc(s.desc) : ""}</li>`).join("")}
+          </ul>
+        </div>`;
+    }).join("");
+  } catch (e) {
+    box.innerHTML = '<p class="msg-err">Σφάλμα φόρτωσης κρατήσεων.</p>';
+  } finally {
+    _historyLoading = false;
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {

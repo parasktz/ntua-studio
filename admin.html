@@ -59,7 +59,16 @@ window.addEventListener("error", function (e) {
 
   <section id="tab-config">
     <div class="card">
-      <h2>Ενεργό session βιντεοσκοπήσεων</h2>
+      <h2>Sessions βιντεοσκοπήσεων</h2>
+      <p class="hint" style="margin-top:0">Το τρέχον (ενεργό) session εμφανίζεται πρώτο, από κάτω τα παλιά. Πατήστε τον τίτλο ή «Προβολή ημερολογίου» για να δείτε αναλυτικά το ημερολόγιο· <strong>μόνο το τρέχον</strong> έχει διαχείριση κρατήσεων και διαθεσιμότητας.</p>
+      <div id="sessionList"></div>
+      <div class="btn-row" style="margin-top:14px">
+        <button class="btn" type="button" id="btnNewSession">+ Νέο session</button>
+      </div>
+    </div>
+
+    <div class="card hidden" id="editCard">
+      <h2 id="editCardTitle">Επεξεργασία session</h2>
       <form id="formConfig">
         <label for="cfgTitle">Τίτλος βιντεοσκόπησης</label>
         <input type="text" id="cfgTitle" required placeholder="π.χ. Βιντεοσκοπήσεις χειμερινού εξαμήνου 2026–27">
@@ -85,7 +94,8 @@ window.addEventListener("error", function (e) {
         </div>
         <p class="hint">Τα slots είναι ωριαία. Κάθε χρήστης μπορεί να δεσμεύσει έως 4 ώρες ανά ημέρα.</p>
         <div class="btn-row">
-          <button class="btn" type="submit">Αποθήκευση ρυθμίσεων</button>
+          <button class="btn" type="submit">Αποθήκευση</button>
+          <button class="btn secondary" type="button" id="btnCancelEdit">Άκυρο</button>
         </div>
       </form>
     </div>
@@ -93,11 +103,10 @@ window.addEventListener("error", function (e) {
 
   <section id="tab-calendar" class="hidden">
     <div class="card">
-      <h2>Διαθεσιμότητα studio</h2>
-      <p class="hint" style="margin-bottom:14px">Κάντε κλικ σε ένα κενό slot για να το ορίσετε ως <strong>μη διαθέσιμο</strong> (κλειστό studio) και ξανά κλικ για να το ανοίξετε. Κλικ σε κράτηση χρήστη για προβολή/επεξεργασία ή διαγραφή. Για νέα κράτηση — δική σας ή εκ μέρους χρήστη — επιλέξτε πρώτα από τη λίστα:</p>
-      <label for="admAssign">Ανάθεση κράτησης σε χρήστη</label>
-      <select id="admAssign"><option value="">— Λειτουργία διαθεσιμότητας (κλείσιμο slots) —</option></select>
-      <div style="margin-top:16px" id="adminCal"></div>
+      <h2>Ημερολόγιο studio</h2>
+      <div id="calViewInfo" class="meta" style="margin-bottom:8px"></div>
+      <p class="hint" id="calHint" style="margin-bottom:14px"></p>
+      <div id="adminCal"></div>
     </div>
   </section>
 
@@ -119,10 +128,11 @@ window.addEventListener("error", function (e) {
           <button class="btn secondary small" type="button" id="btnExportICS">Ημερολόγιο (.ics)</button>
         </div>
       </div>
-      <p class="hint" style="margin-top:6px">Η λήψη περιέχει <strong>όλες</strong> τις τρέχουσες κρατήσεις με τα στοιχεία κάθε χρήστη (ονοματεπώνυμο, email, τηλέφωνα, σχολή), ημερομηνία, ώρα και περιγραφή. Το Excel (.xls) ανοίγει ως κανονικό φύλλο· το CSV για απλή εισαγωγή αλλού· το .ics ως εγγραφές ημερολογίου.</p>
+      <p class="hint" style="margin-top:6px">Η λήψη περιέχει <strong>όλες</strong> τις τρέχουσες κρατήσεις με τα στοιχεία κάθε χρήστη (ονοματεπώνυμο, email, τηλέφωνο, σχολή), ημερομηνία, ώρα και περιγραφή. Το Excel (.xls) ανοίγει ως κανονικό φύλλο· το CSV για απλή εισαγωγή αλλού· το .ics ως εγγραφές ημερολογίου.</p>
       <div id="usersList" style="margin-top:14px"></div>
     </div>
   </section>
+
 </main>
 
 <main class="wrap narrow hidden" id="noRights">
@@ -149,6 +159,12 @@ window.addEventListener("error", function (e) {
 <script src="assets/config.js"></script>
 <script src="assets/common.js"></script>
 <script>
+/* ---------- Κατάσταση sessions ---------- */
+let adminSessions = {};   // sid -> { title, dateFrom, dateTo, hourStart, hourEnd }
+let editSid = null;       // ποιο session επεξεργαζόμαστε στη φόρμα (null = νέο)
+let viewSid = null;       // ποιο session προβάλλεται στο ημερολόγιο (null = ενεργό)
+const pastCache = {};     // sid -> { session, bookings, blocked } για παλιά sessions
+
 /* ---------- Φύλαξη σελίδας: μόνο διαχειριστές ---------- */
 auth.onAuthStateChanged(async u => {
   if (!u) { location.href = "login.html"; return; }
@@ -156,15 +172,24 @@ auth.onAuthStateChanged(async u => {
   $("adminMain").classList.toggle("hidden", !ok);
   $("noRights").classList.toggle("hidden", ok);
   $("topWho").textContent = u.email + (ok ? " · διαχειριστής" : "");
-  if (ok) watchData(renderAdmin);
+  if (ok) {
+    watchData(renderAdmin);
+    db.ref("sessionsIndex").on("value", s => {
+      adminSessions = s.val() || {};
+      renderSessionList();
+      if (!$("tab-calendar").classList.contains("hidden")) renderCalendarTab();
+    });
+  }
 });
 
 /* ---------- Καρτέλες ---------- */
-document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => {
-  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === t));
+function activateTab(name) {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.tab === name));
   ["config","calendar","requests","users"].forEach(n =>
-    $("tab-" + n).classList.toggle("hidden", n !== t.dataset.tab));
-}));
+    $("tab-" + n).classList.toggle("hidden", n !== name));
+  if (name === "calendar") renderCalendarTab();
+}
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => activateTab(t.dataset.tab)));
 
 (function fillHourSelects() {
   const opts = h => `<option value="${h}">${pad(h)}:00</option>`;
@@ -176,20 +201,115 @@ document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () =>
 })();
 
 function renderAdmin() {
-  const editingCfg = document.activeElement && $("formConfig").contains(document.activeElement);
-  if (S.session && !editingCfg) {
-    $("cfgTitle").value = S.session.title || "";
-    $("cfgFrom").value = S.session.dateFrom || "";
-    $("cfgTo").value = S.session.dateTo || "";
-    $("cfgHFrom").value = S.session.hourStart ?? 9;
-    $("cfgHTo").value = S.session.hourEnd ?? 22;
+  /* Backfill: αν το ενεργό session υπάρχει αλλά λείπει από το ευρετήριο
+     (π.χ. δημιουργήθηκε πριν προστεθεί η πολλαπλή διαχείριση), γράψ' το. */
+  if (S.sessionId && S.session && !adminSessions[S.sessionId]) {
+    db.ref("sessionsIndex/" + S.sessionId).set({
+      title: S.session.title || "", dateFrom: S.session.dateFrom || "", dateTo: S.session.dateTo || "",
+      hourStart: S.session.hourStart ?? 9, hourEnd: S.session.hourEnd ?? 22, updatedAt: Date.now()
+    });
   }
-  renderAdminCalendar();
+  renderSessionList();
+  if (!$("tab-calendar").classList.contains("hidden")) renderCalendarTab();
   renderRequestsList();
   renderUsersList();
 }
 
-/* ---------- Ρυθμίσεις session ---------- */
+/* ---------- Λίστα sessions (τρέχον πάνω, παλιά κάτω) ---------- */
+function renderSessionList() {
+  const box = $("sessionList"); if (!box) return;
+  const active = S.sessionId;
+  const entries = Object.entries(adminSessions).sort((a, b) => {
+    if (a[0] === active) return -1;
+    if (b[0] === active) return 1;
+    return String(b[1].dateFrom || "").localeCompare(String(a[1].dateFrom || ""));
+  });
+  if (!entries.length) {
+    box.innerHTML = '<p class="empty">Δεν υπάρχουν sessions ακόμη. Πατήστε «+ Νέο session».</p>';
+    return;
+  }
+  const today = todayStr();
+  box.innerHTML = entries.map(([sid, m]) => {
+    const isActive = sid === active;
+    const expired = m.dateTo && m.dateTo < today;
+    const badge = isActive ? '<span class="badge approved">Τρέχον</span>'
+                : expired ? '<span class="badge">Παλιό</span>'
+                : '<span class="badge pending">Ανενεργό</span>';
+    return `
+      <div class="list-item">
+        <div style="flex:1">
+          <strong><a href="#" data-view="${sid}">${esc(m.title || "(χωρίς τίτλο)")}</a></strong> ${badge}<br>
+          <span class="meta">${m.dateFrom ? fmtDate(m.dateFrom) : "—"} – ${m.dateTo ? fmtDate(m.dateTo) : "—"} · ${pad(m.hourStart ?? 9)}:00–${pad(m.hourEnd ?? 22)}:00</span>
+        </div>
+        <div class="btn-row" style="margin-top:0">
+          <button class="btn secondary small" data-view="${sid}">Προβολή ημερολογίου</button>
+          <button class="btn secondary small" data-editsess="${sid}">Επεξεργασία</button>
+          ${isActive ? "" : `<button class="btn secondary small" data-activate="${sid}">Ορισμός ως ενεργό</button>`}
+        </div>
+      </div>`;
+  }).join("");
+
+  box.querySelectorAll("[data-view]").forEach(el => el.onclick = e => { e.preventDefault(); showCalendarFor(el.dataset.view); });
+  box.querySelectorAll("[data-editsess]").forEach(b => b.onclick = () => openEditForm(b.dataset.editsess));
+  box.querySelectorAll("[data-activate]").forEach(b => b.onclick = () => setActiveSession(b.dataset.activate));
+}
+
+function showCalendarFor(sid) {
+  viewSid = sid;
+  activateTab("calendar");
+}
+
+/* ---------- Προβολή ημερολογίου (ενεργό = πλήρης διαχείριση· παλιό = μόνο προβολή) ---------- */
+async function renderCalendarTab() {
+  const vsid = viewSid || S.sessionId;
+  const info = $("calViewInfo"), hint = $("calHint"), cal = $("adminCal");
+  if (!vsid) { cal.innerHTML = '<p class="empty">Δεν υπάρχει session — δημιουργήστε ένα στις «Ρυθμίσεις session».</p>'; info.textContent = ""; hint.textContent = ""; return; }
+
+  if (vsid === S.sessionId) {
+    info.innerHTML = `Τρέχον session: <strong>${esc(adminSessions[vsid]?.title || S.session?.title || "")}</strong>`;
+    hint.innerHTML = "Κλικ σε κενό slot: ορισμός ως <strong>μη διαθέσιμο</strong> (ξανά κλικ: διαθέσιμο). Κλικ σε κράτηση: προβολή / επεξεργασία / διαγραφή.";
+    buildCalendar("adminCal", "admin", null, adminCellClick);   // ζωντανά δεδομένα, διαχείριση
+    return;
+  }
+  const m = adminSessions[vsid] || {};
+  info.innerHTML = `Παλιό session: <strong>${esc(m.title || "")}</strong> <span class="badge">προβολή μόνο</span>`;
+  hint.textContent = "Προβολή μόνο — κρατήσεις και διαθεσιμότητα αλλάζουν μόνο στο τρέχον session.";
+  cal.innerHTML = '<p class="empty">Φόρτωση ημερολογίου…</p>';
+  const data = await loadPastSession(vsid);
+  if (viewSid !== vsid) return;   // ο admin μετακινήθηκε στο μεταξύ
+  buildCalendar("adminCal", "admin", null, null, { session: data.session, bookings: data.bookings, blocked: data.blocked, sid: vsid, readOnly: true });
+}
+
+async function loadPastSession(sid) {
+  if (pastCache[sid]) return pastCache[sid];
+  const [meta, bk, bl] = await Promise.all([
+    db.ref(`sessions/${sid}/meta`).get(),
+    db.ref(`sessions/${sid}/bookings`).get(),
+    db.ref(`sessions/${sid}/blocked`).get()
+  ]);
+  return (pastCache[sid] = { session: meta.val() || adminSessions[sid], bookings: bk.val() || {}, blocked: bl.val() || {} });
+}
+
+/* ---------- Δημιουργία/επεξεργασία session (φόρμα) ---------- */
+function loadSessionIntoForm(sid) {
+  const m = (sid && adminSessions[sid]) || {};
+  $("cfgTitle").value = m.title || "";
+  $("cfgFrom").value = m.dateFrom || "";
+  $("cfgTo").value = m.dateTo || "";
+  $("cfgHFrom").value = m.hourStart ?? 9;
+  $("cfgHTo").value = m.hourEnd ?? 22;
+}
+function openEditForm(sid) {
+  editSid = sid || null;
+  $("editCardTitle").textContent = sid ? "Επεξεργασία session" : "Νέο session";
+  loadSessionIntoForm(sid);
+  $("editCard").classList.remove("hidden");
+  $("editCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  $("cfgTitle").focus();
+}
+$("btnNewSession").addEventListener("click", () => openEditForm(null));
+$("btnCancelEdit").addEventListener("click", () => $("editCard").classList.add("hidden"));
+
 $("formConfig").addEventListener("submit", async e => {
   e.preventDefault();
   const meta = {
@@ -203,70 +323,47 @@ $("formConfig").addEventListener("submit", async e => {
   if (meta.dateFrom > meta.dateTo) { toast("Η ημερομηνία «Από» πρέπει να προηγείται της «Έως».", true); return; }
   if (meta.hourStart >= meta.hourEnd) { toast("Η ώρα έναρξης πρέπει να προηγείται της λήξης.", true); return; }
   try {
-    let sid = S.sessionId;
-    if (!sid) {
-      sid = db.ref("sessions").push().key;
+    if (!editSid) {
+      const sid = db.ref("sessions").push().key;
       await db.ref(`sessions/${sid}/meta`).set(meta);
-      await db.ref("activeSession").set(sid);
+      await db.ref(`sessionsIndex/${sid}`).set(meta);
+      editSid = sid;
+      const activeNow = (await db.ref("activeSession").get()).val();
+      if (!activeNow) await db.ref("activeSession").set(sid);
+      toast("Το νέο session δημιουργήθηκε." + (!activeNow ? " Ορίστηκε και ως ενεργό." : " Πατήστε «Ορισμός ως ενεργό» στη λίστα για να το ενεργοποιήσετε."));
     } else {
-      await db.ref(`sessions/${sid}/meta`).update(meta);
+      await db.ref(`sessions/${editSid}/meta`).update(meta);
+      await db.ref(`sessionsIndex/${editSid}`).update(meta);
+      delete pastCache[editSid];
+      toast("Οι ρυθμίσεις αποθηκεύτηκαν.");
     }
-    toast("Οι ρυθμίσεις αποθηκεύτηκαν.");
+    $("editCard").classList.add("hidden");
   } catch (err) { toast("Σφάλμα αποθήκευσης ρυθμίσεων.", true); }
 });
 
-/* ---------- Ημερολόγιο: μη διαθέσιμα slots & όλες οι κρατήσεις ---------- */
-function renderAdminCalendar() {
-  const sel = $("admAssign"), prev = sel.value;
-  const meEmail = auth.currentUser ? normEmail(auth.currentUser.email) : "";
-  sel.innerHTML = '<option value="">— Λειτουργία διαθεσιμότητας (κλείσιμο slots) —</option>' +
-    (meEmail ? `<option value="${esc(meEmail)}">Διαχειριστής (εγώ) · ${esc(meEmail)}</option>` : "") +
-    approvedUsers().map(u => `<option value="${esc(u.email)}">${esc(u.name)} · ${esc(u.email)}</option>`).join("");
-  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
-  buildCalendar("adminCal", "admin", null, adminCellClick);
+async function setActiveSession(sid) {
+  if (sid === S.sessionId) { toast("Αυτό το session είναι ήδη ενεργό.", true); return; }
+  if (!confirm("Ορισμός αυτού του session ως ενεργό; Αυτό θα βλέπουν οι χρήστες.")) return;
+  try {
+    await db.ref("activeSession").set(sid);
+    viewSid = null;
+    toast("Ορίστηκε ως ενεργό — αυτό βλέπουν τώρα οι χρήστες.");
+  } catch (e) { toast("Σφάλμα ορισμού ενεργού session.", true); }
 }
 
+/* ---------- Κλικ σε slot (μόνο τρέχον session): διαθεσιμότητα + υπάρχουσες κρατήσεις ---------- */
 async function adminCellClick(date, hour) {
   if (daysDiff(date) < 0) { toast("Η ημερομηνία έχει παρέλθει.", true); return; }
   const b = S.bookings?.[date]?.[hour];
   const blocked = !!S.blocked?.[date]?.[hour];
-  const assignTo = $("admAssign").value;
-
   if (b) { adminBookingModal(date, hour, b); return; }
-
   if (blocked) {
     await db.ref(`sessions/${S.sessionId}/blocked/${date}/${hour}`).remove();
     toast(`Το slot ${fmtDate(date)} ${fmtHour(hour)} είναι ξανά διαθέσιμο.`);
-    return;
-  }
-  if (!assignTo) {
+  } else {
     await db.ref(`sessions/${S.sessionId}/blocked/${date}/${hour}`).set(true);
     toast(`Το slot ${fmtDate(date)} ${fmtHour(hour)} ορίστηκε μη διαθέσιμο.`);
-    return;
   }
-  /* Κράτηση εκ μέρους χρήστη */
-  if (userHoursOn(assignTo, date) >= MAX_HOURS_PER_DATE) {
-    toast(`Ο χρήστης έχει ήδη ${MAX_HOURS_PER_DATE} ώρες στις ${fmtDate(date)}.`, true); return;
-  }
-  const meEmail = auth.currentUser ? normEmail(auth.currentUser.email) : "";
-  const isSelf = normEmail(assignTo) === meEmail;
-  const u = approvedUsers().find(x => normEmail(x.email) === normEmail(assignTo));
-  const uname = u ? u.name : (isSelf ? "Διαχειριστής" : "");
-  openModal({
-    title: isSelf ? "Νέα κράτηση (διαχειριστής)" : "Νέα κράτηση για χρήστη",
-    meta: `${uname || assignTo} · ${fmtDate(date)} · ${fmtHour(hour)}`,
-    bodyHTML: `<label for="mDesc">Περιγραφή εργασίας</label><textarea id="mDesc"></textarea>`,
-    buttons: [
-      { label: "Άκυρο" },
-      { label: "Καταχώρηση", kind: "", onClick: async () => {
-          await db.ref(`sessions/${S.sessionId}/bookings/${date}/${hour}`).set({
-            email: normEmail(assignTo), name: uname, desc: $("mDesc").value.trim(), updatedAt: Date.now()
-          });
-          toast("Η κράτηση καταχωρήθηκε.");
-          if (!isSelf) queueChangeEmail(assignTo);
-        } }
-    ]
-  });
 }
 
 function adminBookingModal(date, hour, b) {
@@ -293,12 +390,9 @@ function adminBookingModal(date, hour, b) {
   });
 }
 
-/* Γραμμή στοιχείων επικοινωνίας (τηλέφωνα) για λίστες */
+/* Γραμμή στοιχείων επικοινωνίας (τηλέφωνο γραφείου) για λίστες */
 function contactMeta(r) {
-  const parts = [];
-  if (r.officePhone) parts.push("Γραφείο: " + esc(r.officePhone));
-  if (r.mobile) parts.push("Κινητό: " + esc(r.mobile));
-  return parts.length ? `<div class="meta" style="margin-top:2px">${parts.join(" · ")}</div>` : "";
+  return r.officePhone ? `<div class="meta" style="margin-top:2px">Τηλ. γραφείου: ${esc(r.officePhone)}</div>` : "";
 }
 
 /* ---------- Αιτήματα: έγκριση + ειδοποίηση χρήστη ---------- */
@@ -374,6 +468,7 @@ function renderUsersList() {
   const box = $("usersList");
   const users = approvedUsers();
   if (!users.length) { box.innerHTML = '<p class="empty">Δεν υπάρχουν εγκεκριμένοι χρήστες ακόμη.</p>'; return; }
+  const delBtn = 'style="margin-left:8px;color:var(--rec);background:none;border:none;cursor:pointer;font-weight:700;font-size:13px;line-height:1"';
   box.innerHTML = users.map(u => {
     const slots = userSlots(u.email);
     return `
@@ -384,16 +479,46 @@ function renderUsersList() {
           ${contactMeta(u)}
           ${u.notes ? `<div class="meta" style="margin-top:4px">Αίτημα: «${esc(u.notes)}»</div>` : ""}
           ${slots.length ? `<ul class="slots-list">${slots.map(s =>
-            `<li><span class="mono">${fmtDate(s.date)} ${fmtHour(s.hour)}</span>${s.desc ? " — " + esc(s.desc) : ""}</li>`).join("")}</ul>`
+            `<li><span class="mono">${fmtDate(s.date)} ${fmtHour(s.hour)}</span>${s.desc ? " — " + esc(s.desc) : ""}
+              <button data-delslot="${s.date}|${s.hour}" title="Διαγραφή αυτής της κράτησης" ${delBtn}>✕</button></li>`).join("")}</ul>`
             : '<div class="meta" style="margin-top:6px">Χωρίς κρατήσεις ακόμη.</div>'}
         </div>
         <div class="btn-row" style="margin-top:0">
           <button class="btn secondary small" data-edit="${u.id}">Επεξεργασία στοιχείων</button>
+          <button class="btn danger small" data-deluser="${u.id}">Διαγραφή χρήστη</button>
         </div>
       </div>`;
   }).join("");
 
   box.querySelectorAll("[data-edit]").forEach(btn => btn.onclick = () => editUser(btn.dataset.edit));
+  box.querySelectorAll("[data-delslot]").forEach(btn => btn.onclick = () => {
+    const [d, h] = btn.dataset.delslot.split("|"); deleteSlot(d, +h);
+  });
+  box.querySelectorAll("[data-deluser]").forEach(btn => btn.onclick = () => deleteUser(btn.dataset.deluser));
+}
+
+/* Διαγραφή μίας κράτησης του χρήστη */
+async function deleteSlot(date, hour) {
+  if (!confirm(`Διαγραφή της κράτησης ${fmtDate(date)} ${fmtHour(hour)};`)) return;
+  try {
+    await db.ref(`sessions/${S.sessionId}/bookings/${date}/${hour}`).remove();
+    toast("Η κράτηση διαγράφηκε.");
+  } catch (e) { toast("Σφάλμα διαγραφής κράτησης.", true); }
+}
+
+/* Διαγραφή χρήστη μαζί με όλες τις κρατήσεις του (στο τρέχον session) */
+async function deleteUser(id) {
+  const u = S.requests[id];
+  if (!u) return;
+  const slots = userSlots(u.email);
+  if (!confirm(`Διαγραφή του χρήστη «${u.name}» και ΟΛΩΝ των κρατήσεών του (${slots.length}) από το τρέχον session;\nΗ ενέργεια δεν αναιρείται.`)) return;
+  const updates = {};
+  updates[`requests/${id}`] = null;
+  for (const s of slots) updates[`bookings/${s.date}/${s.hour}`] = null;
+  try {
+    await db.ref(`sessions/${S.sessionId}`).update(updates);
+    toast("Ο χρήστης και οι κρατήσεις του διαγράφηκαν.");
+  } catch (e) { toast("Σφάλμα διαγραφής χρήστη.", true); }
 }
 
 /* Επεξεργασία στοιχείων εγκεκριμένου χρήστη από τον διαχειριστή */
@@ -406,16 +531,8 @@ function editUser(id) {
     bodyHTML: `
       <label for="euName">Ονοματεπώνυμο</label>
       <input type="text" id="euName" value="${esc(u.name || "")}">
-      <div class="row2">
-        <div>
-          <label for="euOffice">Τηλέφωνο γραφείου</label>
-          <input type="tel" id="euOffice" value="${esc(u.officePhone || "")}">
-        </div>
-        <div>
-          <label for="euMobile">Κινητό τηλέφωνο</label>
-          <input type="tel" id="euMobile" value="${esc(u.mobile || "")}">
-        </div>
-      </div>
+      <label for="euOffice">Τηλέφωνο γραφείου <span class="meta">(προαιρετικό)</span></label>
+      <input type="tel" id="euOffice" value="${esc(u.officePhone || "")}">
       <label for="euDept">Σχολή/Τομέας/Εργαστήριο</label>
       <input type="text" id="euDept" value="${esc(u.dept || "")}">
       <label for="euNotes">Σημείωση αιτήματος</label>
@@ -429,7 +546,6 @@ function editUser(id) {
           const upd = {
             name,
             officePhone: $("euOffice").value.trim(),
-            mobile: $("euMobile").value.trim(),
             dept: $("euDept").value.trim(),
             notes: $("euNotes").value.trim()
           };
@@ -509,7 +625,7 @@ function exportXLS() {
   const uMap = {};
   approvedUsers().forEach(u => { uMap[normEmail(u.email)] = u; });
 
-  const headers = ["Ονοματεπώνυμο", "Email", "Τηλ. γραφείου", "Κινητό", "Σχολή/Τομέας",
+  const headers = ["Ονοματεπώνυμο", "Email", "Τηλ. γραφείου", "Σχολή/Τομέας",
                    "Ημερομηνία", "Ημέρα", "Από", "Έως", "Περιγραφή εργασίας", "Session"];
   const headerRow = "<Row>" + headers.map(h =>
     `<Cell ss:StyleID="hdr"><Data ss:Type="String">${xmlEsc(h)}</Data></Cell>`).join("") + "</Row>";
@@ -517,7 +633,7 @@ function exportXLS() {
   const bodyRows = rows.map(r => {
     const u = uMap[normEmail(r.email)] || {};
     return "<Row>" + [
-      r.name, r.email, u.officePhone || "", u.mobile || "", u.dept || "",
+      r.name, r.email, u.officePhone || "", u.dept || "",
       fmtDate(r.date), dayName(r.date), `${pad(r.hour)}:00`, `${pad(r.hour + 1)}:00`,
       r.desc, S.session ? S.session.title : ""
     ].map(xlsCell).join("") + "</Row>";

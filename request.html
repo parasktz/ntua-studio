@@ -60,16 +60,8 @@ window.addEventListener("error", function (e) {
       <input type="text" id="reqName" required autocomplete="name">
       <label for="reqEmail">Ιδρυματικό email (ntua.gr)</label>
       <input type="email" id="reqEmail" required autocomplete="email" placeholder="onoma@mail.ntua.gr">
-      <div class="row2">
-        <div>
-          <label for="reqOfficePhone">Τηλέφωνο γραφείου</label>
-          <input type="tel" id="reqOfficePhone" autocomplete="tel" placeholder="π.χ. 210 772 0000">
-        </div>
-        <div>
-          <label for="reqMobile">Κινητό τηλέφωνο</label>
-          <input type="tel" id="reqMobile" autocomplete="tel" placeholder="π.χ. 69 0000 0000">
-        </div>
-      </div>
+      <label for="reqOfficePhone">Τηλέφωνο γραφείου <span class="meta">(προαιρετικό)</span></label>
+      <input type="tel" id="reqOfficePhone" autocomplete="tel" placeholder="π.χ. 210 772 0000">
       <label for="reqDept">Σχολή/Τομέας/Εργαστήριο</label>
       <input type="text" id="reqDept">
       <label for="reqNotes">Περιγραφή αιτήματος</label>
@@ -115,14 +107,13 @@ $("formRequest").addEventListener("submit", async e => {
     toast("Επιτρέπονται μόνο ιδρυματικά email ntua.gr.", true);
     return;
   }
-  const dup = Object.values(S.requests).some(r => normEmail(r.email) === email && r.status !== "rejected");
-  if (dup) { toast("Υπάρχει ήδη αίτημα με αυτό το email.", true); return; }
+  const btn = e.submitter || $("formRequest").querySelector('button[type=submit]');
+  if (btn) btn.disabled = true;   // αποφυγή διπλής υποβολής
   try {
     await db.ref(`sessions/${S.sessionId}/requests`).push({
       name: $("reqName").value.trim(),
       email,
       officePhone: $("reqOfficePhone").value.trim(),
-      mobile: $("reqMobile").value.trim(),
       dept: $("reqDept").value.trim(),
       notes: $("reqNotes").value.trim(),
       status: "pending",
@@ -141,7 +132,10 @@ $("formRequest").addEventListener("submit", async e => {
         : " Η αποστολή του email με τον κωδικό απέτυχε — μπορείτε να το λάβετε αργότερα με το «Ξέχασα τον κωδικό» στη σελίδα χρονοπρογραμματισμού."
     );
     toast("Το αίτημα υποβλήθηκε.");
-  } catch (err) { toast("Σφάλμα κατά την υποβολή. Δοκιμάστε ξανά.", true); }
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    toast("Σφάλμα κατά την υποβολή. Δοκιμάστε ξανά.", true);
+  }
 });
 
 watchData(render);
