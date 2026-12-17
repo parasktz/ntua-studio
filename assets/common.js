@@ -83,38 +83,54 @@ function _fire() {
   _onData();
 }
 
-db.ref("activeSession").on("value", snap => {
-  const sid = snap.val();
-  if (sid === S.sessionId) { _fire(); return; }
+/* ΑΣΦΑΛΕΙΑ: μόνο το activeSession και το meta (τίτλος/ημερομηνίες) είναι
+   δημόσια. Τα ευαίσθητα (requests, bookings, blocked) διαβάζονται ΜΟΝΟ
+   από συνδεδεμένο χρήστη — γι' αυτό οι αντίστοιχοι listeners μπαίνουν
+   μόνο όταν υπάρχει auth.currentUser. Έτσι οι ανώνυμες σελίδες (αρχική,
+   αίτηση) δεν ζητούν ποτέ δεδομένα που δεν επιτρέπεται να δουν. */
+let _activeSid = null;
+function _loadSid(sid) {
   _detach();
   S.sessionId = sid;
   S.session = null; S.blocked = {}; S.requests = {}; S.bookings = {}; S.reqReady = false;
+  S.weekAnchored = false;   // νέο/άλλο session → ξανά «κούμπωμα» στο σήμερα
   if (!sid) { _fire(); return; }
   const base = db.ref("sessions/" + sid);
-  _listen(base.child("meta"),     s => { S.session  = s.val(); _fire(); });
-  _listen(base.child("blocked"),  s => { S.blocked  = s.val() || {}; _fire(); });
-  _listen(base.child("requests"), s => { S.requests = s.val() || {}; S.reqReady = true; _fire(); });
-  _listen(base.child("bookings"), s => { S.bookings = s.val() || {}; _fire(); });
-});
+  _listen(base.child("meta"), s => { S.session = s.val(); _fire(); });   // δημόσιο
+  if (auth.currentUser) {                                                 // μόνο συνδεδεμένοι
+    _listen(base.child("blocked"),  s => { S.blocked  = s.val() || {}; _fire(); });
+    _listen(base.child("requests"), s => { S.requests = s.val() || {}; S.reqReady = true; _fire(); });
+    _listen(base.child("bookings"), s => { S.bookings = s.val() || {}; _fire(); });
+  } else {
+    S.reqReady = true;  // ανώνυμη σελίδα: δεν περιμένουμε requests
+  }
+  _fire();
+}
+
+db.ref("activeSession").on("value", snap => { _activeSid = snap.val(); _loadSid(_activeSid); });
+/* Μετά τη σύνδεση/αποσύνδεση ξαναφορτώνουμε ώστε να (απο)δεσμευτούν τα ευαίσθητα */
+auth.onAuthStateChanged(() => { _loadSid(_activeSid); });
 
 /* ---------- Παράγωγα δεδομένα ---------- */
-function sessionDates() {
-  if (!S.session) return [];
+function datesOf(session) {
+  if (!session) return [];
   const out = [];
-  let d = new Date(S.session.dateFrom + "T12:00:00");
-  const end = new Date(S.session.dateTo + "T12:00:00");
+  let d = new Date(session.dateFrom + "T12:00:00");
+  const end = new Date(session.dateTo + "T12:00:00");
   while (d <= end && out.length < 400) {
     out.push(`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`);
     d.setDate(d.getDate() + 1);
   }
   return out;
 }
-function sessionHours() {
-  if (!S.session) return [];
+function hoursOf(session) {
+  if (!session) return [];
   const out = [];
-  for (let h = S.session.hourStart; h < S.session.hourEnd; h++) out.push(h);
+  for (let h = session.hourStart; h < session.hourEnd; h++) out.push(h);
   return out;
 }
+function sessionDates() { return datesOf(S.session); }
+function sessionHours() { return hoursOf(S.session); }
 function approvedUsers() {
   return Object.entries(S.requests)
     .filter(([, r]) => r.status === "approved")
@@ -166,27 +182,35 @@ document.addEventListener("DOMContentLoaded", () => {
 /* =====================================================================
    ΗΜΕΡΟΛΟΓΙΟ — κοινός renderer (εβδομάδα-εβδομάδα)
    who: "admin" | "user" · myEmail: email συνδεδεμένου χρήστη (για "user")
+   data (προαιρετικό): { session, bookings, blocked, sid, readOnly } για
+   προβολή ΟΠΟΙΟΥΔΗΠΟΤΕ session (π.χ. παλιού). Χωρίς data → ενεργό session (S).
    ===================================================================== */
-function buildCalendar(containerId, who, myEmail, onCellClick) {
+const _calState = {};   // weekIndex/anchor ανά container
+function buildCalendar(containerId, who, myEmail, onCellClick, data) {
   const box = $(containerId);
   if (!box) return;
-  if (!S.session) { box.innerHTML = '<p class="empty">Δεν έχει οριστεί ενεργό session.</p>'; return; }
-  const dates = sessionDates(), hours = sessionHours();
+  const session  = data ? data.session  : S.session;
+  const bookings = (data ? data.bookings : S.bookings) || {};
+  const blocked  = (data ? data.blocked  : S.blocked)  || {};
+  const sid      = data ? data.sid       : S.sessionId;
+  const readOnly = data ? !!data.readOnly : false;
+  if (!session) { box.innerHTML = '<p class="empty">Δεν έχει οριστεί session.</p>'; return; }
+  const dates = datesOf(session), hours = hoursOf(session);
   if (!dates.length || !hours.length) { box.innerHTML = '<p class="empty">Μη έγκυρο χρονικό παράθυρο.</p>'; return; }
 
-  /* «Κούμπωμα» στην τρέχουσα ημερομηνία: την πρώτη φορά που σχεδιάζεται
-     το ημερολόγιο, ανοίγει στην εβδομάδα που περιέχει το ΣΗΜΕΡΑ (όχι στην
-     αρχή του session). Μετά, τα βελάκια πλοήγησης λειτουργούν κανονικά. */
-  if (!S.weekAnchored) {
+  /* Κατάσταση εβδομάδας ανά container· «κούμπωμα» στο σήμερα την πρώτη φορά
+     ή όταν αλλάζει το session που προβάλλεται. */
+  const st = _calState[containerId] || (_calState[containerId] = { sid: undefined, weekIndex: 0, anchored: false });
+  if (st.sid !== sid) { st.sid = sid; st.anchored = false; st.weekIndex = 0; }
+  if (!st.anchored) {
     let idx = dates.indexOf(todayStr());
-    if (idx < 0) idx = daysDiff(dates[0]) > 0 ? 0 : dates.length - 1;  // session ολόκληρο στο μέλλον → 1η εβδ.· αλλιώς → τελευταία
-    S.weekIndex = Math.floor(idx / 7);
-    S.weekAnchored = true;
+    if (idx < 0) idx = daysDiff(dates[0]) > 0 ? 0 : dates.length - 1;
+    st.weekIndex = Math.floor(idx / 7);
+    st.anchored = true;
   }
-
   const weeks = Math.ceil(dates.length / 7);
-  S.weekIndex = Math.min(Math.max(S.weekIndex, 0), weeks - 1);
-  const wi = S.weekIndex;
+  st.weekIndex = Math.min(Math.max(st.weekIndex, 0), weeks - 1);
+  const wi = st.weekIndex;
   const wDates = dates.slice(wi * 7, wi * 7 + 7);
 
   let html = `
@@ -206,11 +230,11 @@ function buildCalendar(containerId, who, myEmail, onCellClick) {
   hours.forEach(h => {
     html += `<tr><td class="hour">${fmtHour(h)}</td>`;
     wDates.forEach(date => {
-      const b = S.bookings?.[date]?.[h];
-      const blocked = !!S.blocked?.[date]?.[h];
+      const b = bookings?.[date]?.[h];
+      const isBlocked = !!blocked?.[date]?.[h];
       const past = daysDiff(date) < 0;
       let cls = "slot", tag = "", title = "";
-      if (blocked) { cls += " blocked"; title = "Μη διαθέσιμο (κλειστό studio)"; }
+      if (isBlocked) { cls += " blocked"; title = "Μη διαθέσιμο (κλειστό studio)"; }
       else if (b) {
         const mine = who === "user" && normEmail(b.email) === normEmail(myEmail);
         if (who === "admin" || mine) {
@@ -239,14 +263,16 @@ function buildCalendar(containerId, who, myEmail, onCellClick) {
     if (btn.dataset.nav === "today") {
       let idx = dates.indexOf(todayStr());
       if (idx < 0) idx = daysDiff(dates[0]) > 0 ? 0 : dates.length - 1;
-      S.weekIndex = Math.floor(idx / 7);
+      st.weekIndex = Math.floor(idx / 7);
     } else {
-      S.weekIndex += +btn.dataset.nav;
+      st.weekIndex += +btn.dataset.nav;
     }
-    buildCalendar(containerId, who, myEmail, onCellClick);
+    buildCalendar(containerId, who, myEmail, onCellClick, data);
   });
-  box.querySelectorAll("td.slot").forEach(td =>
-    td.addEventListener("click", () => onCellClick(td.dataset.date, +td.dataset.hour)));
+  if (onCellClick && !readOnly) {
+    box.querySelectorAll("td.slot").forEach(td =>
+      td.addEventListener("click", () => onCellClick(td.dataset.date, +td.dataset.hour)));
+  }
 }
 
 /* =====================================================================
